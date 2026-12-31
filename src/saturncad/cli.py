@@ -303,7 +303,7 @@ def _cad_command(a):
         result["sha256"]={"before":records.digest(a.before),"after":records.digest(a.after)}
         if a.report:
             records.write_json(a.report,result)
-        return result,2 if result["outside_allowlist"] else 0
+        return result,0 if result["scope_verified"] else 2
     if command=="repair-pdf":
         if a.source.resolve()==a.output.resolve() or a.output.exists():
             raise ValueError("Use a new PDF output path")

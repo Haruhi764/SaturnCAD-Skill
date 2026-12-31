@@ -1,4 +1,5 @@
-from io import BytesIO
+import contextlib
+from io import BytesIO, StringIO
 import json
 from math import atan2, degrees, hypot
 import os
@@ -8,7 +9,7 @@ import unittest
 
 import ezdxf
 
-from saturncad import dxf, intent, mechanical, oqa, records
+from saturncad import cli, dxf, intent, mechanical, oqa, records
 from saturncad.annotations import runout_content
 from saturncad.manifest import InvalidJob
 
@@ -113,6 +114,52 @@ class Workflow(unittest.TestCase):
         b.layers.get("OUTLINE").color=3
         result=intent.compare_drawings(a,b,["Model:finish-2"])
         self.assertEqual(result["outside_allowlist"],["layers:OUTLINE"])
+
+    def test_diff_accepts_bare_allowlist_ids_and_rejects_unmatched_entries(self):
+        m=mechanical.compile_recipe(recipe("flange-b"))
+        a,b=dxf.build(m),dxf.build(m)
+        tagged(b)["plan-bore"].dxf.radius=27
+        result=intent.compare_drawings(a,b,["plan-bore","diameter-bore"])
+        self.assertTrue(result["scope_verified"])
+        self.assertEqual(result["outside_allowlist"],[])
+        self.assertEqual(result["changed"],["Model:plan-bore"])
+        result=intent.compare_drawings(a,b,["Model:plan-bore","layers:OUTLINE"])
+        self.assertTrue(result["scope_verified"])
+        with self.assertRaisesRegex(ValueError,r"allowlist ID 'plan-bor' matches nothing; tried 'Model:plan-bor'"):
+            intent.compare_drawings(a,b,["plan-bor"])
+        with self.assertRaisesRegex(ValueError,r"allowlist ID 'layers:NOPE' matches nothing"):
+            intent.compare_drawings(a,b,["Model:plan-bore","layers:NOPE"])
+
+    def test_diff_cli_exits_nonzero_until_scope_is_verified(self):
+        m=mechanical.compile_recipe(recipe("flange-b"))
+        a,b=dxf.build(m),dxf.build(m)
+        tagged(b)["plan-bore"].dxf.radius=27
+        def call(args):
+            out,err=StringIO(),StringIO()
+            with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err):
+                code=cli.main(args)
+            return code,out.getvalue(),err.getvalue()
+        with TemporaryDirectory(dir=os.environ.get("SATURNCAD_TEST_TMP")) as temp:
+            root=Path(temp)
+            before,after,allowed=root/"before.dxf",root/"after.dxf",root/"allowed.json"
+            dxf.save_new(a,before)
+            dxf.save_new(b,after)
+            allowed.write_text(json.dumps(["plan-bore","diameter-bore"]),encoding="utf-8")
+            args=["diff",str(before),str(after)]
+            code,out,err=call([*args,"--allowlist",str(allowed)])
+            self.assertEqual(code,0)
+            self.assertTrue(json.loads(out)["scope_verified"])
+            code,out,err=call(args)
+            self.assertEqual(code,2)
+            result=json.loads(out)
+            self.assertFalse(result["scope_verified"])
+            self.assertIsNone(result["outside_allowlist"])
+            bad=root/"bad.json"
+            bad.write_text(json.dumps(["missing-entity"]),encoding="utf-8")
+            code,out,err=call([*args,"--allowlist",str(bad)])
+            self.assertEqual(code,1)
+            self.assertEqual(out,"")
+            self.assertIn("allowlist ID 'missing-entity' matches nothing; tried 'Model:missing-entity'",err)
 
     def test_architecture_and_civil_contracts_separate_real_evidence(self):
         d=ezdxf.new()

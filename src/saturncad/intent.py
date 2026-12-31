@@ -69,6 +69,17 @@ def compare_drawings(before, after, allowed=None):
     a,b=snapshot(before),snapshot(after)
     added,removed=sorted(b.keys()-a.keys()),sorted(a.keys()-b.keys())
     changed=sorted(k for k in a.keys()&b.keys() if a[k]!=b[k])
-    outside=sorted(set(added+removed+changed)-set(allowed or [])) if allowed is not None else None
+    if allowed is None:
+        outside=None
+    else:
+        known=a.keys()|b.keys()
+        entries=set()
+        for entry in allowed:
+            identity=entry if entry in known else f"Model:{entry}"
+            if identity not in known:
+                hint=f"; tried '{identity}'" if identity!=entry and ":" not in entry else ""
+                raise ValueError(f"allowlist ID '{entry}' matches nothing{hint}")
+            entries.add(identity)
+        outside=sorted(set(added+removed+changed)-entries)
     return {"added":added,"removed":removed,"changed":changed,"outside_allowlist":outside,
             "scope_verified":outside==[]}
